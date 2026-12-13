@@ -473,6 +473,10 @@ function viewAdmin() {
     ${table}
     <div class="list only-narrow">${rows.length ? rows.map(activityRow).join('') : '<p class="muted small">No entries.</p>'}</div>
     <div class="row between card">
+      <span class="grow"><span style="display:block">Download everything</span><span class="small muted">Every entry from every year, plus tax settings. Use it as a backup, or upload it to Claude for tax forms.</span></span>
+      <button class="btn small" data-action="export-all">Download</button>
+    </div>
+    <div class="row between card">
       <span>${y} books ${locked ? '<strong>locked</strong>' : ''}</span>
       <button class="btn small" data-action="lock" data-year="${y}">${locked ? 'Unlock year' : 'Lock year'}</button>
     </div>
@@ -610,6 +614,7 @@ function viewReport() {
       <button class="btn" data-action="print">Print</button>
       <button class="btn primary" data-action="csv" data-year="${y}">Download CSV</button>
     </div>
+    <button class="btn no-print" data-action="export-all">Download everything (all years)</button>
   </div>`;
 }
 
@@ -882,6 +887,39 @@ function csvDownload(year) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+function plainValue(v) {
+  // Firestore timestamps become ISO date strings so the file is readable anywhere.
+  if (v && typeof v.toDate === 'function') return v.toDate().toISOString();
+  if (v instanceof Date) return v.toISOString();
+  if (Array.isArray(v)) return v.map(plainValue);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plainValue(x)]));
+  return v;
+}
+
+function fullExport() {
+  const stamp = today();
+  const data = {
+    app: "JR's Resell",
+    format: 1,
+    exportedAt: new Date().toISOString(),
+    exportedBy: state.user.email,
+    note: 'Money amounts are in cents (1250 = $12.50).',
+    items: state.items.map(plainValue),
+    closet: state.closet.map(plainValue),
+    expenses: state.expenses.map(plainValue),
+    settings: plainValue(state.settingsDocs)
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `JRs-Resell-everything-${stamp}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('Download started');
+}
+
 function armed(btn, label) {
   // Two taps to confirm anything that can't be undone easily.
   if (btn.dataset.armed === '1') return true;
@@ -943,6 +981,8 @@ document.addEventListener('click', async (e) => {
       window.print();
     } else if (a === 'csv') {
       csvDownload(Number(el.dataset.year));
+    } else if (a === 'export-all') {
+      fullExport();
     } else if (a === 'import-remap') {
       const form = el.closest('form');
       const map = { fees: [] };
