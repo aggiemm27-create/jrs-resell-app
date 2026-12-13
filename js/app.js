@@ -72,6 +72,7 @@ const ICON = {
   dollar: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>',
   minus: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"/></svg>',
   edit: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
+  hanger: '<svg width="40" height="40" viewBox="0 0 512 512" fill="none" stroke="currentColor" stroke-width="40" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M200 152a56 56 0 1 1 56 56v44M256 252 66 366a20 20 0 0 0 10 38h360a20 20 0 0 0 10-38Z"/></svg>',
   user: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>'
 };
 
@@ -194,7 +195,7 @@ const errorBox = () => '<p class="notice alert small" data-error hidden></p>';
 function viewSignIn() {
   return `<div class="screen signin">
     <div class="stack" style="margin-top:12vh">
-      <div class="logo">JR</div>
+      <div class="logo" role="img" aria-label="JR's Resell">${ICON.hanger}</div>
       <h1 style="font-size:40px;line-height:1.05">JR's<br>Resell</h1>
       <p class="muted" style="margin:0;line-height:1.5">Track what you buy, what you sell, and what you keep.</p>
     </div>
