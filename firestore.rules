@@ -1,0 +1,139 @@
+rules_version = '2';
+
+// Security rules for JR's Resell App.
+// Who is allowed in lives in the "roles" collection (document ID = Google email,
+// field role = "admin" or "seller"). Those documents are added in the Firebase
+// console only; nobody can change them from the app.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function rolePath() {
+      return /databases/$(database)/documents/roles/$(request.auth.token.email);
+    }
+    function role() {
+      return signedIn() && exists(rolePath()) ? get(rolePath()).data.role : '';
+    }
+    function isAdmin() { return role() == 'admin'; }
+    function isMember() { return role() == 'admin' || role() == 'seller'; }
+
+    function lockedYears() {
+      return exists(/databases/$(database)/documents/settings/app)
+        ? get(/databases/$(database)/documents/settings/app).data.get('lockedYears', [])
+        : [];
+    }
+    function notLocked(d) { return !(d.taxYear in lockedYears()); }
+
+    function within7Days(ts) { return ts is timestamp && request.time < ts + duration.value(7, 'd'); }
+    function money(v) { return v is int && v >= 0 && v <= 100000000; }
+    function text(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
+    function optText(d, key, max) { return !(key in d) || (d[key] is string && d[key].size() <= max); }
+    function isDate(v) { return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+    function yearFrom(s) { return int(s.split('-')[0]); }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function keepsAuthor() {
+      return !changed().hasAny(['createdBy', 'createdAt', 'createdByName'])
+        && request.resource.data.updatedBy == request.auth.uid;
+    }
+    function newEntryByMe() {
+      return request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+    }
+    function myFreshEntry() {
+      return resource.data.createdBy == request.auth.uid && within7Days(resource.data.createdAt);
+    }
+
+    // ----- who is allowed in -----
+    match /roles/{email} {
+      allow read: if signedIn() && (request.auth.token.email == email || isAdmin());
+      allow write: if false;
+    }
+
+    // ----- tax settings and year locks: Mark only -----
+    match /settings/{docId} {
+      allow read: if isMember();
+      allow write: if isAdmin();
+    }
+
+    // ----- resale items (bought, then sold, kept or donated) -----
+    function validItem(d) {
+      return text(d.name, 120)
+        && money(d.costCents)
+        && money(d.get('dutiesCents', 0))
+        && isDate(d.boughtDate)
+        && d.status in ['unsold', 'sold', 'kept', 'disposed']
+        && d.taxYear is int
+        && (d.status != 'unsold' || d.taxYear == yearFrom(d.boughtDate))
+        && (d.status != 'sold' || (isDate(d.soldDate) && money(d.payoutCents) && d.taxYear == yearFrom(d.soldDate)))
+        && (!(d.status in ['kept', 'disposed']) || (isDate(d.resolvedDate) && d.taxYear == yearFrom(d.resolvedDate)));
+    }
+    function sellerItemUpdate() {
+      return myFreshEntry()
+        // mark an unsold item as sold
+        || (resource.data.status == 'unsold' && request.resource.data.status == 'sold'
+            && changed().hasOnly(['status', 'soldDate', 'payoutCents', 'soldBy', 'soldAt', 'taxYear', 'updatedAt', 'updatedBy'])
+            && request.resource.data.soldBy == request.auth.uid
+            && request.resource.data.soldAt == request.time)
+        // fix a sale he logged, within 7 days of logging it
+        || (resource.data.status == 'sold' && resource.data.get('soldBy', '') == request.auth.uid
+            && within7Days(resource.data.get('soldAt', null))
+            && changed().hasOnly(['soldDate', 'payoutCents', 'taxYear', 'updatedAt', 'updatedBy']))
+        // keep it, or donate / toss it
+        || (resource.data.status == 'unsold' && request.resource.data.status in ['kept', 'disposed']
+            && changed().hasOnly(['status', 'resolvedDate', 'taxYear', 'needsReview', 'updatedAt', 'updatedBy']))
+        // add duties once the package arrives
+        || (resource.data.status == 'unsold' && resource.data.get('dutiesCents', 0) == 0
+            && changed().hasOnly(['dutiesCents', 'updatedAt', 'updatedBy']));
+    }
+    match /items/{id} {
+      allow read: if isMember();
+      allow create: if isMember() && validItem(request.resource.data) && newEntryByMe()
+        && notLocked(request.resource.data)
+        && (isAdmin() || request.resource.data.status == 'unsold');
+      allow update: if isMember() && validItem(request.resource.data) && keepsAuthor()
+        && notLocked(resource.data) && notLocked(request.resource.data)
+        && (isAdmin() || sellerItemUpdate());
+      allow delete: if isAdmin() && notLocked(resource.data);
+    }
+
+    // ----- closet (personal) sales -----
+    function validCloset(d) {
+      return text(d.name, 120)
+        && money(d.originalCostCents)
+        && money(d.payoutCents)
+        && isDate(d.soldDate)
+        && d.taxYear == yearFrom(d.soldDate)
+        && d.get('originalCostEstimated', false) is bool;
+    }
+    match /closet/{id} {
+      allow read: if isMember();
+      allow create: if isMember() && validCloset(request.resource.data) && newEntryByMe()
+        && notLocked(request.resource.data);
+      allow update: if isMember() && validCloset(request.resource.data) && keepsAuthor()
+        && notLocked(resource.data) && notLocked(request.resource.data)
+        && (isAdmin() || (myFreshEntry() && !changed().hasAny(['needsReview'])));
+      allow delete: if isAdmin() && notLocked(resource.data);
+    }
+
+    // ----- other expenses -----
+    function validExpense(d) {
+      return money(d.amountCents) && d.amountCents > 0
+        && d.category in ['shipping', 'boost', 'other']
+        && optText(d, 'note', 200)
+        && isDate(d.date)
+        && d.taxYear == yearFrom(d.date);
+    }
+    match /expenses/{id} {
+      allow read: if isMember();
+      allow create: if isMember() && validExpense(request.resource.data) && newEntryByMe()
+        && notLocked(request.resource.data);
+      allow update: if isMember() && validExpense(request.resource.data) && keepsAuthor()
+        && notLocked(resource.data) && notLocked(request.resource.data)
+        && (isAdmin() || myFreshEntry());
+      allow delete: if isAdmin() && notLocked(resource.data);
+    }
+  }
+}

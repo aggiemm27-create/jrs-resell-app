@@ -1,1 +1,0 @@
-# jrs-resell-app
